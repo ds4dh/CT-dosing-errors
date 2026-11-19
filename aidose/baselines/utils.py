@@ -11,6 +11,10 @@ import transformers
 from sklearn.metrics import roc_auc_score, balanced_accuracy_score
 from sklearn.metrics import brier_score_loss
 
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
+import re
+
 
 
 class TQDMProgressBar:
@@ -217,3 +221,134 @@ def logit(p: np.ndarray, eps: float = 1e-12) -> np.ndarray:
     p = np.clip(p, eps, 1.0 - eps)
     return np.log(p / (1.0 - p))
 
+
+
+
+ 
+SHAP_STYLE = {
+    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+    "font.size": 8, "axes.labelsize": 8, "xtick.labelsize": 7, "ytick.labelsize": 7.5,
+    "axes.edgecolor": "#222222", "axes.linewidth": 0.6, "text.color": "#222222",
+    "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False,
+    "xtick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 0,
+    "pdf.fonttype": 42, "svg.fonttype": "none",
+}
+LOW, MID, HIGH = "#3d5f8a", "#c9c3d1", "#b8433a"            # low -> high feature value
+SHAP_CMAP = LinearSegmentedColormap.from_list("shap_muted", [LOW, MID, HIGH])
+BAR_COLOR, NAN_COLOR, ZERO_LINE = "#3d5f8a", "#bdbdbd", "#9a9a9a"
+ 
+ 
+def find_multihot_groups(columns, data, prefix="FEATURE_"):
+    """Binary columns sharing a stem 'FEATURE_<name>_<value>' with >= 2 members -> {name: [columns]}."""
+    groups = {}
+    for col in columns:
+        m = re.match(rf"{prefix}(.+)_([^_]+)$", col)
+        if m and set(pd.unique(data[col].dropna())) <= {0, 1, True, False}:
+            groups.setdefault(m.group(1), []).append(col)
+    return {k: v for k, v in groups.items() if len(v) >= 2}
+ 
+ 
+def pretty_name(col, groups, prefix="FEATURE_", rename=None):
+    """'FEATURE_enrollmentCount' -> 'Enrollment count'; 'FEATURE_phases_PHASE3' -> 'Phases: PHASE3'."""
+    if rename and col in rename:
+        return rename[col]
+    for stem, members in groups.items():
+        if col in members:
+            value = col[len(prefix) + len(stem) + 1:]
+            return f"{pretty_name(prefix + stem, {}, prefix, rename)}: {value}"
+    name = col[len(prefix):] if col.startswith(prefix) else col
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).replace("_", " ")
+    return name[:1].upper() + name[1:].lower() if name else col
+ 
+ 
+def _beeswarm_offsets(x, row_height=0.4, nbins=100):
+    """Vertical offsets so that points with similar SHAP values do not overlap (shap-style)."""
+    order = np.argsort(x)
+    bins = np.round(nbins * (x - x.min()) / (np.ptp(x) + 1e-8)).astype(int)
+    offsets = np.zeros(len(x))
+    last_bin, layer = -1, 0
+    for i in order:
+        layer = layer + 1 if bins[i] == last_bin else 0
+        last_bin = bins[i]
+        offsets[i] = np.ceil(layer / 2) * (1 if layer % 2 else -1)
+    if np.abs(offsets).max() > 0:
+        offsets *= row_height / np.abs(offsets).max()
+    return offsets
+ 
+ 
+def plot_shap_summary(shap_values, X, path=None, max_display=15, prefix="FEATURE_", rename=None,
+                      figsize=(7.0, None), max_points=5000, seed=0):
+    """
+    Two-panel SHAP summary: (a) mean |SHAP| per feature, (b) beeswarm of per-trial SHAP values
+    coloured by feature value. Multi-hot indicators are shown individually ('Phases: PHASE3').
+    Returns (fig, ranking, grouped_ranking).
+    """
+    groups = find_multihot_groups(X.columns, X, prefix)
+    names = [pretty_name(c, groups, prefix, rename) for c in X.columns]
+ 
+    mean_abs = np.abs(shap_values).mean(axis=0)
+    ranking = pd.DataFrame({"feature": X.columns, "label": names, "mean_abs_shap": mean_abs}) \
+        .sort_values("mean_abs_shap", ascending=False).reset_index(drop=True)
+ 
+    # grouped importance: per-trial sum of the SHAP values of a group's indicators (TreeSHAP additivity)
+    col_idx = {c: i for i, c in enumerate(X.columns)}
+    grouped_cols = {c for members in groups.values() for c in members}
+    rows = [(c, pretty_name(c, {}, prefix, rename), mean_abs[col_idx[c]]) for c in X.columns if c not in grouped_cols]
+    for stem, members in groups.items():
+        summed = shap_values[:, [col_idx[c] for c in members]].sum(axis=1)
+        rows.append((prefix + stem, pretty_name(prefix + stem, {}, prefix, rename), np.abs(summed).mean()))
+    grouped_ranking = pd.DataFrame(rows, columns=["feature", "label", "mean_abs_shap"]) \
+        .sort_values("mean_abs_shap", ascending=False).reset_index(drop=True)
+ 
+    top = ranking.head(max_display)
+    idx = [col_idx[c] for c in top.feature][::-1]               # most important at the top
+    labels = list(top.label)[::-1]
+    height = figsize[1] or 0.24 * len(idx) + 0.9
+ 
+    rng = np.random.default_rng(seed)
+    sub = rng.choice(len(X), size=min(max_points, len(X)), replace=False)
+ 
+    with plt.rc_context(SHAP_STYLE):
+        fig, (ax_bar, ax_bee) = plt.subplots(1, 2, figsize=(figsize[0], height), sharey=True,
+                                             gridspec_kw=dict(width_ratios=[1, 2.2]))
+        y = np.arange(len(idx))
+ 
+        # (a) mean |SHAP|
+        ax_bar.barh(y, mean_abs[idx], height=0.62, color=BAR_COLOR)
+        ax_bar.set_yticks(y, labels)
+        ax_bar.set_xlabel("Mean |SHAP value|")
+        ax_bar.tick_params(axis="y", length=0)
+ 
+        # (b) beeswarm
+        ax_bee.axvline(0, color=ZERO_LINE, lw=0.7, zorder=0)
+        for row, j in enumerate(idx):
+            sv = shap_values[sub, j]
+            val = pd.to_numeric(X.iloc[sub, j], errors="coerce").to_numpy(dtype=float)
+            lo, hi = np.nanpercentile(val, [5, 95]) if np.isfinite(val).any() else (0, 1)
+            if hi <= lo:
+                lo, hi = np.nanmin(val), np.nanmax(val)
+            norm = np.clip((val - lo) / (hi - lo + 1e-12), 0, 1)
+            yy = row + _beeswarm_offsets(sv)
+            nan = ~np.isfinite(val)
+            ax_bee.scatter(sv[nan], yy[nan], s=2.5, color=NAN_COLOR, lw=0, rasterized=True)
+            ax_bee.scatter(sv[~nan], yy[~nan], s=2.5, c=norm[~nan], cmap=SHAP_CMAP, vmin=0, vmax=1,
+                           lw=0, rasterized=True)
+        ax_bee.set_xlabel("SHAP value (impact on predicted log-odds)")
+        ax_bee.tick_params(axis="y", length=0)
+ 
+        sm = plt.cm.ScalarMappable(cmap=SHAP_CMAP); sm.set_array([0, 1])
+        cb = fig.colorbar(sm, ax=ax_bee, fraction=0.025, pad=0.02, aspect=30)
+        cb.set_ticks([0, 1], labels=["Low", "High"]); cb.ax.tick_params(length=0, labelsize=7)
+        cb.outline.set_visible(False); cb.set_label("Feature value", fontsize=7, labelpad=-4)
+ 
+        for ax, letter in [(ax_bar, "a"), (ax_bee, "b")]:
+            ax.text(0 if ax is ax_bee else -0.02, 1.0, letter, transform=ax.transAxes,
+                    fontsize=10, fontweight="bold", va="bottom", ha="right" if ax is ax_bar else "left")
+        ax_bar.set_ylim(-0.7, len(idx) - 0.3)
+        fig.tight_layout(w_pad=1.0)
+        if path:
+            fig.savefig(f"{path}.pdf", dpi=600, bbox_inches="tight")
+            fig.savefig(f"{path}.png", dpi=600, bbox_inches="tight")
+    return fig, ranking, grouped_ranking
+
+    

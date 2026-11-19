@@ -14,6 +14,9 @@ from typing import Tuple
 from construct_hyperparameter_search import construct_hyperparameter_search
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.frozen import FrozenEstimator
+import shap
+import xgboost as xgb
+
 
 # to suppress annoying optuna default logs
 optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -365,4 +368,47 @@ class OurXGBoost:
         ).to_csv(os.path.join(self._log_dir, filename))
 
 
-    
+ 
+    def feature_importance_analysis(self, max_display: int = 15, rename: dict | None = None) -> pd.DataFrame:
+        """
+        Feature-importance analysis of the XGBoost component with SHAP values.
+ 
+        This function
+            - loads the best hyperparameters from self._log_dir and retrains the model,
+            - computes exact TreeSHAP values on the test set (XGBoost native implementation),
+            - saves a two-panel figure (mean |SHAP| and beeswarm) and two CSV rankings in self._log_dir:
+              one per feature (multi-hot indicators separately) and one per original variable
+              (indicators of a multi-hot variable summed per trial).
+ 
+        SHAP values explain the uncalibrated model output (log-odds). Calibration is a monotone
+        post-hoc mapping: it preserves the ranking of trials but not necessarily the attribution magnitudes.
+ 
+        Parameters
+        ----------
+        max_display : int
+            Number of features shown in the figure.
+        rename : dict, optional
+            Custom display names, e.g. {"FEATURE_oversightHasDmc": "Data monitoring committee"}.
+        """
+        import xgboost as xgb
+ 
+        best_params = self._load_hyperparameters()
+        best_params.pop("sample_alpha", None)
+        self.model = XGBClassifier(**best_params)
+        self.model.fit(self.X_train, self.y_train)
+ 
+        X = self.X_test
+        contribs = self.model.get_booster().predict(xgb.DMatrix(X, enable_categorical=True), pred_contribs=True)
+        shap_values = contribs[:, :-1]
+        np.save(os.path.join(self._log_dir, "shap_values_test.npy"), shap_values)
+ 
+        _, ranking, grouped = plot_shap_summary(shap_values, X, path=os.path.join(self._log_dir, "shap_summary"),
+                                                max_display=max_display, rename=rename)
+        ranking.to_csv(os.path.join(self._log_dir, "shap_ranking_features.csv"), index=False)
+        grouped.to_csv(os.path.join(self._log_dir, "shap_ranking_variables.csv"), index=False)
+ 
+        print(f"SHAP analysis saved in {self._log_dir}")
+        print(grouped.head(max_display).to_string(index=False))
+        return ranking
+ 
+ 
