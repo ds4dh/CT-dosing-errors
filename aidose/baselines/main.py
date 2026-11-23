@@ -27,7 +27,7 @@ def parse_args():
     #######################################
     # ML model
     #######################################
-    parser.add_argument('--model', action='store', type=str, default='logistic_regression', choices=['logistic_regression', 'XGBoost', 'ClinicalModernBERT', 'LateFusionModel'],
+    parser.add_argument('--model', action='store', type=str, default='XGBoost', choices=['logistic_regression', 'XGBoost', 'ClinicalModernBERT', 'LateFusionModel'],
                         help='model used to conduct the predictions.')
     
 
@@ -97,7 +97,7 @@ def main():
      })
     
     # prepare the dataste according to the missing data strategy and the chosen model
-    dataset = dataset_preparation(param=param, dataset=dataset)
+    dataset = dataset_preparation(param=param, dataset=dataset, no_trial_scale=True)
 
     # train and evaluate the specific model
     if param.model == 'XGBoost':

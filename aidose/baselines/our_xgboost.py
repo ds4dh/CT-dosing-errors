@@ -45,6 +45,8 @@ class OurXGBoost:
 
         # general config
         self.param = param
+        self.best_threshold = None
+        self.test_ids = np.asarray(dataset['test_nctid']["METADATA_nctId"])
 
         # training, validation, test sets
         self.X_train, self.y_train = self._split_feature_label(dataset['train'])
@@ -132,6 +134,8 @@ class OurXGBoost:
             print('#'*50)
 
             self._model_evaluation()
+
+        self.save_test_predictions()
 
     def _split_feature_label(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
         """
@@ -221,6 +225,8 @@ class OurXGBoost:
             if f1 > best_f1:
                 best_f1 = f1
                 best_threshold = float(t)
+
+        self.best_threshold = best_threshold
 
         print('#' * 50)
         print(f"Selected threshold on validation (max F1): {best_threshold:.3f} (F1={best_f1:.5f})")
@@ -359,14 +365,21 @@ class OurXGBoost:
             return self.model.predict_proba(self.X_val)
 
 
-    def save_test_predictions(self, filename="test_predictions.csv") -> None:
-        """Save test-set probabilities and labels to a CSV file in self._log_dir."""
+    def save_test_predictions(self, filename="test_predictions.csv") -> str:
+        """Save test-set predictions (NCTID, proba_pred, pred, label) to <logdir>/<filename>."""
+        if self.best_threshold is None:
+            raise RuntimeError("Run load_and_evaluate() first.")
         proba = self.model.predict_proba(self.X_test)[:, 1]
-        pd.DataFrame(
-            {"label": self.y_test.to_numpy(), "proba": proba},
-            index=self.X_test.index,
-        ).to_csv(os.path.join(self._log_dir, filename))
-
+        out = pd.DataFrame({
+            "NCTID": self.test_ids,
+            "proba_pred": proba,
+            "pred": (proba >= self.best_threshold).astype(int),
+            "label": self.y_test.to_numpy(),
+        })
+        path = os.path.join(self._log_dir, filename)
+        out.to_csv(path, index=False)
+        print(f"Test predictions saved to {path}")
+        return path
 
  
     def feature_importance_analysis(self, max_display: int = 15, rename: dict | None = None) -> pd.DataFrame:

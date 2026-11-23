@@ -5,9 +5,10 @@ from typing import Dict
 # from utils import *
 from aidose.baselines.utils import *
 
+SIZE_FEATURES = ["FEATURE_enrollmentCount", "FEATURE_numLocations"]
 
 
-def dataset_preparation(dataset: DatasetDict, param: argparse.Namespace) -> dict[str, pd.DataFrame]:
+def dataset_preparation(dataset: DatasetDict, param: argparse.Namespace, no_trial_scale: bool = False) -> dict[str, pd.DataFrame]:
     """
     Prepare a dataset for the requested model and following the missing data strategy defined in param.
 
@@ -20,6 +21,8 @@ def dataset_preparation(dataset: DatasetDict, param: argparse.Namespace) -> dict
     param : argparse.Namespace
         Configuration namespace. Must include at least ``model`` and any options
         required by the target model (e.g., label name).
+    no_trial_scale : bool, optional
+        If True, disables trial-level scaling of features. Default is False. Available only for XGBoost model.
     
     Returns
     -------
@@ -27,7 +30,7 @@ def dataset_preparation(dataset: DatasetDict, param: argparse.Namespace) -> dict
         The dataset transformed into the format expected by the target model.
     """
     if param.model == 'XGBoost' or param.model == 'logistic_regression':
-        return prepare_dataset_for_xgboost(dataset, param)
+        return prepare_dataset_for_xgboost(dataset, param, no_trial_scale=no_trial_scale)
     elif param.model == 'ClinicalModernBERT':
         return prepare_dataset_for_bert(dataset, param)
     elif param.model == 'LateFusionModel':
@@ -37,7 +40,7 @@ def dataset_preparation(dataset: DatasetDict, param: argparse.Namespace) -> dict
 
 
 
-def prepare_dataset_for_xgboost(dataset: DatasetDict, param: argparse.Namespace) -> dict[str, pd.DataFrame]:
+def prepare_dataset_for_xgboost(dataset: DatasetDict, param: argparse.Namespace, no_trial_scale: bool = False) -> dict[str, pd.DataFrame]:
     """
     Prepare a dataset for XGBoost and SVM.
 
@@ -49,6 +52,8 @@ def prepare_dataset_for_xgboost(dataset: DatasetDict, param: argparse.Namespace)
     ----------
     dataset : datasets.DatasetDict
     param : argparse.Namespace containing all required hyperaparameter
+    no_trial_scale : bool, optional
+        If True, disables trial-level scaling of features. Default is False.
 
     Returns
     -------
@@ -89,8 +94,14 @@ def prepare_dataset_for_xgboost(dataset: DatasetDict, param: argparse.Namespace)
         df_set['FEATURE_healthyVolunteers'] = df_set['FEATURE_healthyVolunteers'].astype(float)
         df_set['FEATURE_oversightHasDmc'] = df_set['FEATURE_oversightHasDmc'].astype(float)
 
+        if no_trial_scale:
+           size_cols = [c for c in SIZE_FEATURES if c in df_set.columns]
+           df_set = df_set.drop(columns=size_cols)
+           print(f"{set_name}: removed trial-size features {size_cols}")
+
         cleaned_dataset[set_name] = df_set.infer_objects(copy=False)
         cleaned_dataset[set_name + '_nctid'] = nctID
+        
 
     return cleaned_dataset
 

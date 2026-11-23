@@ -25,7 +25,7 @@ def parse_args():
     #######################################
     # ML model
     #######################################
-    parser.add_argument('--model', action='store', type=str, default='XGBoost', choices=['logistic_regression', 'XGBoost', 'ClinicalModernBERT', 'LateFusionModel'],
+    parser.add_argument('--model', action='store', type=str, default='ClinicalModernBERT', choices=['logistic_regression', 'XGBoost', 'ClinicalModernBERT', 'LateFusionModel'],
                         help='model used to conduct the predictions.')
     
 
@@ -39,8 +39,8 @@ def parse_args():
     #######################################
     # specific to ClinicalModernBERT
     #######################################
-    parser.add_argument('--max_length', action='store', type=int, default=8192,
-                        help='Maximum lenght used by NLP model. Please note that this value is clipped to the maximum length allowed by the NLP model.')
+    parser.add_argument('--max_length', action='store', type=int, default=512,
+                        help='Maximum lenght used by NLP model. Please note that this value is clipped to the maximum length allowed by the NLP model.') # 8192
 
     parser.add_argument('--early_stopping_patience', action='store', type=int, default=5,help='Number of epochs with no improvement after which training will be stopped.')
 
@@ -59,8 +59,8 @@ def parse_args():
     # batch size
     parser.add_argument('--train_batch_size', action='store', type=int, default=32,     
                         help='Global batch size used to train the BERT model.')
-    parser.add_argument('--eval_batch_size', action='store', type=int, default=32,     
-                        help='Global batch size used to evaluate the BERT model.')
+    parser.add_argument('--eval_batch_size', action='store', type=int, default=2,     
+                        help='Global batch size used to evaluate the BERT model.') # 32
     parser.add_argument('--gradient_accumulation_step', action='store', type=int, default=4,
                         help='Gradient accumulation step.')
     
@@ -83,6 +83,13 @@ def main():
         "validation": load_from_disk(os.path.join(END_POINT_HF_DATASET_PATH, "validation")),
         "test": load_from_disk(os.path.join(END_POINT_HF_DATASET_PATH, "test")),
      })
+
+    # quick test: random subsample of each split
+    N_DEBUG = 50
+    dataset = DatasetDict({
+        split: ds.shuffle(seed=param.random_seed).select(range(min(N_DEBUG, len(ds))))
+        for split, ds in dataset.items()
+    })
     
     # prepare the dataste according to the missing data strategy and the chosen model
     dataset = dataset_preparation(param=param, dataset=dataset)
