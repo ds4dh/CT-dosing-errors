@@ -81,6 +81,7 @@ class OurLogisticRegression:
             print('BEFORE CALIBRATION')
             print('#' * 50)
         self._model_evaluation()
+        self.save_test_predictions("test_predictions_uncalibrated.csv") 
 
         if with_calibration:
             self._calibration()

@@ -1,3 +1,5 @@
+from xml.parsers.expat import model
+
 from aidose import END_POINT_HF_DATASET_PATH
 from aidose.baselines.preprocessing import dataset_preparation
 from datasets import DatasetDict, load_from_disk
@@ -25,7 +27,7 @@ def parse_args():
     #######################################
     # ML model
     #######################################
-    parser.add_argument('--model', action='store', type=str, default='ClinicalModernBERT', choices=['logistic_regression', 'XGBoost', 'ClinicalModernBERT', 'LateFusionModel'],
+    parser.add_argument('--model', action='store', type=str, default='XGBoost', choices=['XGBoost', 'ClinicalModernBERT'],
                         help='model used to conduct the predictions.')
     
 
@@ -84,12 +86,6 @@ def main():
         "test": load_from_disk(os.path.join(END_POINT_HF_DATASET_PATH, "test")),
      })
 
-    # quick test: random subsample of each split
-    N_DEBUG = 50
-    dataset = DatasetDict({
-        split: ds.shuffle(seed=param.random_seed).select(range(min(N_DEBUG, len(ds))))
-        for split, ds in dataset.items()
-    })
     
     # prepare the dataste according to the missing data strategy and the chosen model
     dataset = dataset_preparation(param=param, dataset=dataset)
@@ -97,15 +93,45 @@ def main():
     # train and evaluate the specific model
     if param.model == 'XGBoost':
 
-        logdir = os.path.join(RESOURCES_DIR, "baselines", "XGBoost", "ablation_study_p0_0.0001")
+        logdir = os.path.join(RESOURCES_DIR, "baselines", "XGBoost_threshold_ablation", "ablation_study_p0_0.0001")
         
         # model construction
         model = OurXGBoost(param=param, dataset=dataset, logdir=logdir)
 
         model.load_and_evaluate()
 
-        model.feature_importance_analysis()
-
+        # rename the colum name to get a nice, understanble figure
+        import re
+        
+        CODES = {
+            "phases": {0: "not applicable", 1: "early I", 2: "I", 3: "II", 4: "III", 5: "IV"},
+            "armGroupTypes": {0: "experimental", 1: "active comparator", 2: "placebo comparator",
+                                3: "sham comparator", 4: "no intervention", 5: "other"},
+            "interventionTypes": {0: "drug", 1: "device", 2: "biological", 3: "procedure", 4: "radiation",
+                                  5: "behavioral", 6: "genetic", 7: "dietary supplement",
+                                  8: "combination product", 9: "diagnostic test", 10: "other"},
+            }
+        PREFIX = {"phases": "Phase", "armGroupTypes": "Arm", "interventionTypes": "Intervention"}
+        
+        rename = {
+            "FEATURE_enrollmentCount": "Enrollment count",
+            "FEATURE_numLocations": "Number of locations",
+            "FEATURE_numArms": "Number of arms",
+            "FEATURE_numInterventions": "Number of interventions",
+            "FEATURE_masking": "Masking",
+            "FEATURE_healthyVolunteers": "Healthy volunteers",
+            "FEATURE_primaryPurpose": "Primary purpose",
+            "FEATURE_oversightHasDmc": "Data monitoring committee",
+            "FEATURE_sex": "Sex",
+        }
+        for col in model.X_test.columns:                      # model = your OurXGBoost instance
+            m = re.match(r"FEATURE_(phases|armGroupTypes|interventionTypes)_(\d+)(?:\.0)?$", col)
+            if m:
+                var, code = m.group(1), int(m.group(2))
+                rename[col] = f"{PREFIX[var]}: {CODES[var][code]}"
+        
+        print({k: v for k, v in rename.items() if re.search(r"_\d", k)})   # check the generated labels
+        model.feature_importance_analysis(rename=rename)
 
         
     elif param.model == 'ClinicalModernBERT':

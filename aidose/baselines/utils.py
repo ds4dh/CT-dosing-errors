@@ -333,7 +333,7 @@ def plot_shap_summary(shap_values, X, path=None, max_display=15, prefix="FEATURE
             ax_bee.scatter(sv[nan], yy[nan], s=2.5, color=NAN_COLOR, lw=0, rasterized=True)
             ax_bee.scatter(sv[~nan], yy[~nan], s=2.5, c=norm[~nan], cmap=SHAP_CMAP, vmin=0, vmax=1,
                            lw=0, rasterized=True)
-        ax_bee.set_xlabel("SHAP value (impact on predicted log-odds)")
+        ax_bee.set_xlabel("SHAP value")
         ax_bee.tick_params(axis="y", length=0)
  
         sm = plt.cm.ScalarMappable(cmap=SHAP_CMAP); sm.set_array([0, 1])

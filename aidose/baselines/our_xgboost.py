@@ -393,8 +393,7 @@ class OurXGBoost:
               one per feature (multi-hot indicators separately) and one per original variable
               (indicators of a multi-hot variable summed per trial).
  
-        SHAP values explain the uncalibrated model output (log-odds). Calibration is a monotone
-        post-hoc mapping: it preserves the ranking of trials but not necessarily the attribution magnitudes.
+        SHAP values explain the model output (log-odds). 
  
         Parameters
         ----------

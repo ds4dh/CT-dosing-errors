@@ -18,7 +18,7 @@ from constants import XGB_DIR
 import os
 
 
-THRESHOLD_P0_LIST = [0.0, 0.00001, 0.00005, 0.0001, 0.0005, 0.001, 0.005]
+THRESHOLD_P0_LIST = [0.00001, 0.00005, 0.0001, 0.0005, 0.001, 0.005]
 
 
 def parse_args():
