@@ -2,40 +2,35 @@
 
 ## 1. Overview
 
-This repository contains the codebase used to train and evaluate baseline models reported in the paper called `Early Risk Stratification of Dosing Errors in Clinical Trials Using Machine Learning`. Specifically, the following models are considered here
+This folder contains the code used to train and evaluate the models reported in the paper *Risk Stratification of Dosing Errors in Clinical Trials Using Machine Learning*. The following models are included:
 
-- **ClinicalModernBERT** — a BERT style model that consider only text features
-- **XGBoost** — an XGBoost that uses only categorical features
-- **LateFusionModelMultimodal** — a basic multimodal baseline that combines `ClinicalModernBERT` and `XGBoost` predictions
+- **Logistic regression**: a linear baseline trained on the structured features.
+- **XGBoost**: a gradient-boosted tree model trained on the structured features (categorical, binary, and numeric).
+- **ClinicalModernBERT**: a BERT-style model trained on the text features only.
+- **LateFusion**: a multimodal model that combines the predicted probabilities of XGBoost and ClinicalModernBERT.
+
 
 ---
 
 ## 2. Repository Structure
 
-The repository is organized as follows:
+### Entry points
+* **`main.py`**: trains and evaluates all models.
+* **`sensitivity_analysis.py`**: retrains XGBoost for alternative labeling thresholds p₀ (Figure S1).
+* **`feature_importance_analysis.py`**: SHAP values for XGBoost and field-level occlusion for ClinicalModernBERT (Figure 8).
 
-* **`main.py`** — Main entry point to train and evaluate all baselines.
-* **`constant.py`** — Contains fixed variable names (e.g., folder paths).
-* **`construct_hyperparameter_search.py`** — Contains functions that construct the hyperparameter searching space for
-  the specific model. This searching space is used by Optuna during hyperparameter search. Specifically, it is used by the `OurXGBoost` and `LateFusionModel` models.
-* **`CustomTrainer.py`** — Contains two classes used by `OurClinicalModernBERT`:
+### Models
+* **`our_logistic.py`**: logistic regression on structured features.
+* **`our_xgboost.py`**: XGBoost on structured features.
+* **`our_clinicalModernBERT.py`**: ClinicalModernBERT on text features.
+* **`LateFusionMultimodal.py`**: LateFusion, combining XGBoost and ClinicalModernBERT probabilities.
 
-    * **`CustomTrainer`** — A Hugging Face `Trainer` subclass that can build *class-balanced* training batches.
-    * **`BalancedBatchSampler`** — Class-balanced batch sampler for imbalanced datasets, used by `CustomTrainer`.
+### Training components
+* **`CustomTrainer.py`**: Hugging Face `Trainer` with class-balanced batches (`CustomTrainer`, `BalancedBatchSampler`).
+* **`DosingErrorDataset.py`**: dataset wrapper for ClinicalModernBERT.
+* **`construct_hyperparameter_search.py`**: Optuna search spaces for XGBoost and LateFusion.
 
-* **`DosingErrorDataset.py`** — Defines `DosingErrorDataset`, a minimal dataset wrapper for ModernBERT-style sequence
-  tasks (classification or regression). Padding is handled later by a data collator.
-
-* **`LateFusionMultimodal.py`** — Implements `LateFusion`, a basic model that combine probability prediction of `OurXGBoost` and `OurClinicalModernBERT`. 
-
-* **`our_clinicalModernBERT.py`** — Implements `OurClinicalModernBERT`, a ClinicalModernBERT-based model that operates **exclusively on text features**.
-* **`our_xgboost.py`** — Implements `OurXGBoost`, an XGBoost baseline that operates **exclusively on categorical
-  features**.
-
-
-
-* **`preprocessing.py`** — Functions to preprocess the dataset before feeding it to the different models.
-* **`utils.py`** — Utility functions.
-
-
-
+### Utilities
+* **`preprocessing.py`**: dataset preparation for each model.
+* **`constants.py`**: paths and fixed names.
+* **`utils.py`**: metrics and helper functions.
