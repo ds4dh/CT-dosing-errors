@@ -1,7 +1,7 @@
 # CT-medication-errors
 
 This repository provides the materials accompanying the paper  
-*“Early Risk Stratification of Dosing Errors in Clinical Trials Using Machine Learning.”*
+*“Risk Stratification of Dosing Errors in Clinical Trials Using Machine Learning.”*
 
 The paper presents a dataset
 for the prediction of dosing errors in interventional clinical research, as well as a set of baseline models for this

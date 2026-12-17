@@ -41,6 +41,9 @@ class OurClinicalModernBERT:
 
         # general config
         self.param = param
+        self.best_threshold = None
+        self._test_proba = None
+        self.test_ids = np.asarray(dataset['test_nctid']["METADATA_nctId"])
 
         # model name
         self.nlp_model_name = 'Simonlee711/Clinical_ModernBERT'
@@ -70,6 +73,9 @@ class OurClinicalModernBERT:
 
         # load the datacollator
         self._data_collator = DataCollatorWithPadding(tokenizer=self._tokenizer)
+
+        # save raw dataset for feature importance analysis
+        self._raw_test_df = dataset['test'].copy()
 
         # datasets
         self.train_dataset = self.prepare_dataset_for_bert(dataset['train'])
@@ -139,6 +145,8 @@ class OurClinicalModernBERT:
             print('#'*50)
 
             self._evaluation(trainer=trainer, use_calibration=True)
+
+        self.save_test_predictions()
 
     def _calibration(self, trainer) -> None:
         """
@@ -378,7 +386,9 @@ class OurClinicalModernBERT:
         else:
             test_proba = torch.softmax(test_logits, dim=1).detach().cpu().numpy()[:, 1]
         
-        
+        self.best_threshold = best_threshold
+        self._test_proba = test_proba
+
         test_pred = (test_proba >= best_threshold).astype(int)
         test_metrics = binary_metrics(predictions=test_pred, 
                                             proba_predictions=test_proba,
@@ -473,4 +483,118 @@ class OurClinicalModernBERT:
         model = AutoModelForSequenceClassification.from_pretrained(self.nlp_model_name, config=config).to(self.device)
 
         return model, tokenizer
+    
+    def save_test_predictions(self, filename="test_predictions.csv") -> str:
+        """Save test-set predictions (NCTID, proba_pred, pred, label) to <logdir>/<filename>."""
+        if self._test_proba is None:
+            raise RuntimeError("Run load_and_evaluate() first.")
+        out = pd.DataFrame({
+            "NCTID": self.test_ids,
+            "proba_pred": self._test_proba,
+            "pred": (self._test_proba >= self.best_threshold).astype(int),
+            "label": self.test_labels,
+        })
+        path = os.path.join(self._log_dir, filename)
+        out.to_csv(path, index=False)
+        print(f"Test predictions saved to {path}")
+        return path
+    
+
+    def feature_importance_analysis(self, n_samples: int | None = None, seed: int = 0) -> pd.DataFrame:
+        """
+        Field-level occlusion analysis of the fine-tuned ClinicalModernBERT model on the test set.
+
+        For each text field, the field content is blanked (its "## field" header is kept, so the
+        document structure is unchanged), the model is re-run, and the change in the logit margin
+        (z_pos - z_neg, i.e. the log-odds score before Platt scaling) is recorded per trial:
+
+            delta = margin(full text) - margin(text without the field)
+
+        A positive delta means that the field increases the predicted risk for that trial.
+        Fields are ranked by the mean absolute delta (analogous to mean |SHAP| for XGBoost).
+
+        Parameters
+        ----------
+        n_samples : int, optional
+            Number of randomly selected test trials (all test trials if None).
+        seed : int
+            Random seed for the subsample.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per text field: mean |delta|, mean delta, and its 95% CI.
+        """
+        import matplotlib.pyplot as plt
+
+        label_col = f"LABEL_{self.param.label}"
+        raw = self._raw_test_df.drop(columns=["global_text_feature"], errors="ignore")
+        if n_samples is not None and n_samples < len(raw):
+            raw = raw.sample(n=n_samples, random_state=seed)
+        fields = [c for c in raw.columns if c != label_col]
+        labels = pd.to_numeric(raw[label_col]).astype("int64").tolist()
+
+        # fine-tuned model and a trainer used for batched inference only
+        self.load_model()
+        trainer, _ = self._trainer_initialization()
+
+        def margins(df: pd.DataFrame) -> np.ndarray:
+            texts = [create_one_global_text_feature(row, self.param) for _, row in df.iterrows()]
+            ds = DosingErrorDataset(texts=texts, labels=labels, tokenizer=self._tokenizer,
+                                    max_length=self.param.max_length, task="classification",
+                                    label_dtype=torch.long)
+            logits = trainer.predict(ds).predictions
+            return logits[:, 1] - logits[:, 0]
+
+        reference = margins(raw)
+
+        rows, deltas = [], {}
+        for field in fields:
+            occluded = raw.copy()
+            occluded[field] = ""
+            d = reference - margins(occluded)
+            deltas[field] = d
+            se = d.std(ddof=1) / np.sqrt(len(d))
+            rows.append({"field": field,
+                         "label": self._pretty_field_name(field),
+                         "mean_abs_delta": np.abs(d).mean(),
+                         "mean_delta": d.mean(),
+                         "mean_delta_ci_low": d.mean() - 1.96 * se,
+                         "mean_delta_ci_high": d.mean() + 1.96 * se})
+            print(f"{field:<35} mean |delta| = {np.abs(d).mean():.4f}")
+
+        ranking = pd.DataFrame(rows).sort_values("mean_abs_delta", ascending=False).reset_index(drop=True)
+        ranking.to_csv(os.path.join(self._log_dir, "occlusion_ranking_fields.csv"), index=False)
+        pd.DataFrame(deltas).to_csv(os.path.join(self._log_dir, "occlusion_deltas_test.csv"), index=False)
+
+        # ---- figure: mean |delta| per field (same style as the SHAP bar panel) -----------------
+        style = {"font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+                 "font.size": 8, "axes.labelsize": 8, "xtick.labelsize": 7, "ytick.labelsize": 7.5,
+                 "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False,
+                 "axes.linewidth": 0.6, "xtick.major.width": 0.6, "xtick.major.size": 2.5,
+                 "ytick.major.size": 0, "pdf.fonttype": 42, "svg.fonttype": "none"}
+        r = ranking.iloc[::-1]
+        with plt.rc_context(style):
+            fig, ax = plt.subplots(figsize=(3.6, 0.24 * len(r) + 0.8))
+            ax.barh(np.arange(len(r)), r["mean_abs_delta"], height=0.62, color="#3d5f8a")
+            ax.set_yticks(np.arange(len(r)), r["label"])
+            ax.set_xlabel("Mean |change in predicted log-odds|")
+            fig.tight_layout()
+            for ext in ("pdf", "png"):
+                fig.savefig(os.path.join(self._log_dir, f"occlusion_fields.{ext}"), dpi=600, bbox_inches="tight")
+            plt.close(fig)
+
+        print(f"Occlusion analysis saved in {self._log_dir}")
+        return ranking
+    
+
+    @staticmethod
+    def _pretty_field_name(col: str, prefix: str = "FEATURE_") -> str:
+        """'FEATURE_detailedDescription' -> 'Detailed description'."""
+        import re
+        name = col[len(prefix):] if col.startswith(prefix) else col
+        name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).replace("_", " ")
+        return name[:1].upper() + name[1:].lower() if name else col
+    
+    
 
