@@ -41,7 +41,7 @@ def parse_args():
     ################################
     # specific to XGBoost
     ################################
-    parser.add_argument('--num_trials', action='store', type=int, default=100,
+    parser.add_argument('--num_trials', action='store', type=int, default=200,
                         help='Number of trials used to conduct the hyperparemeter search associated to the XGBoost model.')
     
 
